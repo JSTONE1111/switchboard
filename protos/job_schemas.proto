@@ -749,6 +749,69 @@ _**Example**_: Fetch the JupiterSwap price for exchanging 1000 SOL into USDC.
     optional Version version = 10;
 
     optional bool direct_routes_only = 11;
+
+    /// Optional API key for authenticated requests
+    optional string api_key = 12;
+  }
+
+/*
+Fetch the simulated swap price from Titan API.
+
+_**Input**_: None
+
+_**Returns**_: The swap price on Titan for a given input and output token mint address.
+
+_**Example**_: Fetch the Titan price for exchanging 1 SOL into USDC.
+
+```json
+{ "titanTask": { "inTokenAddress": "So11111111111111111111111111111111111111112", "outTokenAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" } }
+```
+
+_**Example**_: Fetch the Titan price for exchanging 1000 SOL into USDC with slippage.
+
+```json
+{ "titanTask": { "inTokenAddress": "So11111111111111111111111111111111111111112", "outTokenAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "amount": "1000", "slippageBps": 50 } }
+```
+*/
+  message TitanTask {
+    /// The input token mint address (base58 encoded).
+    optional string in_token_address = 1;
+    /// The output token mint address (base58 encoded).
+    optional string out_token_address = 2;
+    /// The amount of tokens to swap (raw atoms, not scaled by decimals).
+    optional string amount = 3;
+    /// Optional user public key for transaction generation (base58 encoded).
+    optional string user_public_key = 4;
+
+    enum SwapMode {
+      /// The amount is in terms of the input token.
+      SWAP_MODE_EXACT_IN = 0;
+      /// The amount is in terms of the output token.
+      SWAP_MODE_EXACT_OUT = 1;
+    }
+
+    /// Whether the amount is in terms of input or output token. Defaults to ExactIn.
+    optional SwapMode swap_mode = 5;
+    /// Allowed slippage in basis points (e.g., 50 = 0.5%).
+    optional uint32 slippage_bps = 6;
+
+    message FilterList {
+      /// A list of DEX labels to allow or deny (e.g., 'Raydium', 'Orca')
+      repeated string labels = 1;
+    }
+
+    /// If set, constrain quotes to the given set of DEXes.
+    optional FilterList dexes = 7;
+    /// If set, exclude the following DEXes when determining routes.
+    optional FilterList exclude_dexes = 8;
+    /// If set to true, only direct routes between the input and output mint will be considered.
+    optional bool only_direct_routes = 9;
+    /// If set, limit quotes to the given set of provider IDs.
+    repeated string providers = 10;
+    /// Optional API access token for authenticated requests
+    optional string access_token = 11;
+    /// Optional API endpoint override (defaults to partners.api.titan.exchange)
+    optional string api_endpoint = 12;
   }
 
   /// Fetch the current price of a perpetual market.
@@ -1195,6 +1258,26 @@ _**Example**_: SecretsTask
     optional Strategy strategy = 1;
   }
 
+  /// KalshiApiTask fetches a GET endpoint from the Kalshi API (with a token if supplied) and returns the JSON result
+  message KalshiApiTask {
+
+    /// A string containing the URL to direct this HTTP request to.
+    optional string url = 1;
+
+    /// A string containing the API Key ID
+    optional string api_key_id = 2;
+
+    /// A string containing the private key for authentication
+    optional string private_key = 3;
+
+    /// Optional signature string field
+    optional string signature = 4;
+
+    /// Optional timestamp in milliseconds (used with signature)
+    optional string timestamp = 5;
+  }
+
+
   /// Grab the swap price from a Meteora pool.
   message MeteoraSwapTask {
     enum Type {
@@ -1636,16 +1719,207 @@ _**Example**_: Compute the median APY for an LST over the last 100 epochs
    */
   message SwitchboardSurgeTask {
     enum Source {
-      WEIGHTED  = 0;
+      WEIGHTED  = 0; // DEPRECATED - backwards compatibility
       BINANCE   = 1;
       OKX       = 2;
       BYBIT     = 3;
       COINBASE  = 4;
+      BITGET    = 5;
+      AUTO      = 6;
     }
     // Determines which source will be used for pricing.
     // Default: WEIGHTED average across all sources.
     optional Source source = 1;
     optional string symbol = 2;
+  }
+
+/*
+Compute the BLAKE2b-128 hash of the input data and convert it to a numeric Decimal value.
+
+This task follows **cryptographic standard hash truncation** practices used in:
+- **SHA-224**: SHA-256 truncated to leftmost 224 bits
+- **BLAKE2s-128**: BLAKE2s-256 truncated to leftmost 128 bits
+- **BLAKE2b-256**: BLAKE2b-512 truncated to leftmost 256 bits
+
+_**Input**_: String data to hash (can be from a previous task's output)
+
+_**Returns**_: A positive Decimal number with 18 decimal places (scale 18)
+- Range: `0.000000000000000000` to `79228162514264.337593543950335` (2^96 - 1, scaled)
+- Example: `17512223723.299011049621773283`
+
+---
+
+## Hash-to-Decimal Conversion Algorithm
+
+### Step-by-Step Process
+
+**1. Compute BLAKE2b-128 hash** (produces 16 bytes / 128 bits)
+   ```
+   Input:  "Hello, World!"
+   Output: 3895c59e4aeb0903396b5be3fbec69fe
+   ```
+
+**2. Truncate to 96 bits (12 bytes)** - keep the **most significant** bits
+   ```
+   KEPT (first 12 bytes):      3895c59e4aeb0903396b5be3
+   DISCARDED (last 4 bytes):   fbec69fe
+   ```
+   This follows cryptographic standards where truncation keeps the leftmost/most significant bits.
+
+**3. Pad to 16 bytes** for u128 representation
+   ```
+   Add 4 zero bytes at the BEGINNING:
+
+   000000003895c59e4aeb0903396b5be3
+   └──┬──┘└──────────┬───────────┘
+   padding      first 12 bytes
+   (4 bytes)    (most significant)
+   ```
+
+**4. Interpret as u128 using big-endian** byte order
+   ```
+   Hex:     0x000000003895c59e4aeb0903396b5be3
+   Decimal: 17512223723299011049621773283
+   ```
+   Big-endian is the standard for cryptographic hash representations.
+
+**5. Convert to Decimal** with scale 18 (18 decimal places)
+   ```
+   Value:  17512223723299011049621773283
+   Scaled: 17512223723.299011049621773283 (divided by 10^18)
+   ```
+   Scale 18 prevents precision loss when the protocol rescales values.
+   Guaranteed to fit in Decimal's 96-bit mantissa (max: 2^96 - 1).
+
+---
+
+## Reproducibility
+
+To reproduce this conversion in **any programming language**:
+
+### Python Example
+```python
+import hashlib
+from decimal import Decimal
+
+# 1. Compute BLAKE2b-128 hash
+data = b"Hello, World!"
+hash_bytes = hashlib.blake2b(data, digest_size=16).digest()
+# Result: b'\x38\x95\xc5\x9e\x4a\xeb\x09\x03\x39\x6b\x5b\xe3\xfb\xec\x69\xfe'
+
+# 2. Keep first 12 bytes (most significant 96 bits)
+truncated = hash_bytes[:12]
+
+# 3. Pad with 4 zero bytes at the beginning
+padded = b'\x00\x00\x00\x00' + truncated
+
+# 4. Interpret as u128 big-endian
+value = int.from_bytes(padded, byteorder='big')
+# Result: 17512223723299011049621773283
+
+# 5. Apply scale 18 (divide by 10^18)
+result = Decimal(value) / Decimal(10**18)
+# Result: Decimal('17512223723.299011049621773283')
+```
+
+### JavaScript Example
+```javascript
+const crypto = require('crypto');
+
+// 1. Compute BLAKE2b-128 hash
+const hash = crypto.createHash('blake2b512')
+  .update('Hello, World!')
+  .digest()
+  .slice(0, 16); // Take first 16 bytes for BLAKE2b-128
+
+// 2. Keep first 12 bytes
+const truncated = hash.slice(0, 12);
+
+// 3. Pad with 4 zero bytes at the beginning
+const padded = Buffer.concat([Buffer.alloc(4), truncated]);
+
+// 4. Interpret as big-endian u128
+let value = 0n;
+for (let i = 0; i < 16; i++) {
+  value = (value << 8n) | BigInt(padded[i]);
+}
+// Result: 17512223723299011049621773283n
+
+// 5. Apply scale 18 (divide by 10^18)
+const result = Number(value) / 1e18;
+// Result: 17512223723.299011 (note: JS loses precision beyond ~15 digits)
+```
+
+### Rust Example
+```rust
+use blake2::{Blake2b, Digest};
+use blake2::digest::consts::U16;
+use rust_decimal::Decimal;
+
+type Blake2b128 = Blake2b<U16>;
+
+// 1. Compute BLAKE2b-128 hash
+let mut hasher = Blake2b128::new();
+hasher.update(b"Hello, World!");
+let hash = hasher.finalize();
+
+// 2. Keep first 12 bytes and pad at beginning
+let mut bytes = [0u8; 16];
+bytes[4..16].copy_from_slice(&hash[0..12]);
+
+// 3. Interpret as big-endian u128
+let value = u128::from_be_bytes(bytes);
+// Result: 17512223723299011049621773283
+
+// 4. Apply scale 18 (convert with 18 decimal places)
+let result = Decimal::from_i128_with_scale(value as i128, 18);
+// Result: Decimal("17512223723.299011049621773283")
+```
+
+---
+
+## Why This Approach?
+
+✅ **Cryptographic Standard**: Follows the same truncation method as SHA-224, BLAKE2s-128, etc.
+✅ **Preserves Entropy**: Keeps the most significant/diverse bits of the hash
+✅ **Big-Endian**: Standard convention for cryptographic hash representations
+✅ **Fits Decimal Range**: 96 bits always fits within Decimal's mantissa (max 2^96-1)
+✅ **Scale 18**: Prevents precision loss when protocol rescales values
+✅ **Reproducible**: Simple algorithm implementable in any programming language
+✅ **Deterministic**: Same input always produces same output
+
+---
+
+_**Example**_: Hash a static string
+
+```json
+{
+  "blake2b128Task": {
+    "value": "Hello, World!"
+  }
+}
+```
+
+_**Example**_: Hash the output from a previous task (e.g., HTTP response)
+
+```json
+{
+  "tasks": [
+    {
+      "httpTask": {
+        "url": "https://example.com/data"
+      }
+    },
+    {
+      "blake2b128Task": {}
+    }
+  ]
+}
+```
+*/
+  message Blake2b128Task {
+    /// Optional value to hash. If not provided or empty, will use the previous task output.
+    optional string value = 1;
   }
 
   /// Represents a singular operation performed by an oracle to yield an eventual numerical result.
@@ -1657,13 +1931,26 @@ _**Example**_: Compute the median APY for an LST over the last 100 epochs
     reserved "tps_task";
     reserved 62;
     reserved "hop_swap_task";
+    reserved 22;
+    reserved "mango_perp_market_task";
+    reserved 18;
+    reserved "twap_task";
+    reserved 41;
+    reserved "history_function_task";
+    reserved 42;
+    reserved "vwap_task";
+    reserved 43;
+    reserved "ewma_task";
+    reserved 55;
+    reserved "llm_task";
+    reserved 6;
+    reserved "websocket_task";
 
     oneof Task {
       HttpTask http_task = 1;
       JsonParseTask json_parse_task = 2;
       MedianTask median_task = 4;
       MeanTask mean_task = 5;
-      WebsocketTask websocket_task = 6;
       DivideTask divide_task = 7;
       MultiplyTask multiply_task = 8;
       LpTokenPriceTask lp_token_price_task = 9;
@@ -1675,11 +1962,10 @@ _**Example**_: Compute the median APY for an LST over the last 100 epochs
       XStepPriceTask xstep_price_task = 15;
       AddTask add_task = 16;
       SubtractTask subtract_task = 17;
-      TwapTask twap_task = 18;
       SerumSwapTask serum_swap_task = 19;
+      SerumSwapTask openbook_task = 71;
       PowTask pow_task = 20;
       LendingRateTask lending_rate_task = 21;
-      MangoPerpMarketTask mango_perp_market_task = 22;
       JupiterSwapTask jupiter_swap_task = 23;
       PerpMarketTask perp_market_task = 24;
       OracleTask oracle_task = 25;
@@ -1696,9 +1982,6 @@ _**Example**_: Compute the median APY for an LST over the last 100 epochs
       BufferLayoutParseTask buffer_layout_parse_task = 38;
       CronParseTask cron_parse_task = 39;
       MinTask min_task = 40;
-      HistoryFunctionTask history_function_task = 41;
-      VwapTask vwap_task = 42;
-      EwmaTask ewma_task = 43;
       ComparisonTask comparison_task = 44;
       RoundTask round_task = 45;
       BoundTask bound_task = 46;
@@ -1710,7 +1993,6 @@ _**Example**_: Compute the median APY for an LST over the last 100 epochs
       MapleFinanceTask maple_finance_task = 52;
       GlyphTask glyph_task = 53;
       CorexTask corex_task = 54;
-      LlmTask llm_task = 55;
       SolayerSusdTask solayer_susd_task = 56;
       CurveFinanceTask curve_finance_task = 57;
       TurboEthRedemptionRateTask turbo_eth_redemption_rate_task = 58;
@@ -1725,6 +2007,9 @@ _**Example**_: Compute the median APY for an LST over the last 100 epochs
       ExponentPTLinearPricingTask exponent_pt_linear_pricing_task = 68;
       SolanaToken2022ExtensionTask solana_token_2022_extension_task = 69;
       SwitchboardSurgeTask switchboard_surge_task = 70;
+      KalshiApiTask kalshi_api_task = 72;
+      TitanTask titan_task = 73;
+      Blake2b128Task blake2b128_task = 74;
     }
   }
   /// The chain of tasks to perform for this OracleJob.
