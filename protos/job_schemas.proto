@@ -814,6 +814,18 @@ _**Example**_: Fetch the Titan price for exchanging 1000 SOL into USDC with slip
     optional string api_endpoint = 12;
   }
 
+  /// Hylo Protocol task for converting 1 hyUSD to jitoSOL.
+  /// hyUSD is a stablecoin with NAV pegged to $1.00 USD.
+  /// Converts exactly 1 hyUSD token to jitoSOL.
+  message HyloTask {
+    enum Token {
+      /// Hylo USD stablecoin (hyUSD) - pegged to $1.00 USD
+      TOKEN_HYUSD = 0;
+    }
+    /// The Hylo token to convert from (defaults to hyUSD)
+    optional Token token = 1;
+  }
+
   /// Fetch the current price of a perpetual market.
   message PerpMarketTask {
     oneof MarketAddress {
@@ -1922,6 +1934,76 @@ _**Example**_: Hash the output from a previous task (e.g., HTTP response)
     optional string value = 1;
   }
 
+/*
+Map a string input to a predefined output value using exact string matching.
+
+_**Input**_: String from previous task output or specified value
+
+_**Returns**_: The mapped value as a string if a match is found, or the default value if no match is found.
+
+_**Example**_: Map "yes" to "1", "no" to "2", "maybe" to "3" (case-insensitive)
+
+```json
+{
+  "stringMapTask": {
+    "mappings": [
+      {"key": "yes", "value": "1"},
+      {"key": "no", "value": "2"},
+      {"key": "maybe", "value": "3"}
+    ],
+    "defaultValue": "0",
+    "caseSensitive": false
+  }
+}
+```
+
+_**Example**_: Map HTTP response status with case-sensitive matching
+
+```json
+{
+  "tasks": [
+    {
+      "httpTask": {
+        "url": "https://api.example.com/status"
+      }
+    },
+    {
+      "regexExtractTask": {
+        "pattern": "status\":\\s*\"([^\"]+)\""
+      }
+    },
+    {
+      "stringMapTask": {
+        "mappings": [
+          {"key": "active", "value": "100"},
+          {"key": "inactive", "value": "0"},
+          {"key": "pending", "value": "50"}
+        ],
+        "defaultValue": "-1",
+        "caseSensitive": true
+      }
+    }
+  ]
+}
+```
+*/
+  message StringMapTask {
+    message Mapping {
+      /// The string key to match against.
+      optional string key = 1;
+      /// The value to return if the key matches.
+      optional string value = 2;
+    }
+    /// The list of key-value mappings.
+    repeated Mapping mappings = 1;
+    /// Optional default value to return if no mapping matches. If not provided and no match is found, the task will fail.
+    optional string default_value = 2;
+    /// Whether the string matching should be case-sensitive. Defaults to true.
+    optional bool case_sensitive = 3 [default = true];
+    /// Optional input value to map. If not provided, will use the previous task output.
+    optional string input = 4;
+  }
+
   /// Represents a singular operation performed by an oracle to yield an eventual numerical result.
   message Task {
     // Reserve obsolete task keys / field numbers.
@@ -2010,6 +2092,8 @@ _**Example**_: Hash the output from a previous task (e.g., HTTP response)
       KalshiApiTask kalshi_api_task = 72;
       TitanTask titan_task = 73;
       Blake2b128Task blake2b128_task = 74;
+      HyloTask hylo_task = 75;
+      StringMapTask string_map_task = 76;
     }
   }
   /// The chain of tasks to perform for this OracleJob.
